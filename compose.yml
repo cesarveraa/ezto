@@ -1,0 +1,57 @@
+# docker compose up --build   →   http://localhost:8080
+x-servicio: &servicio
+  build: servicios
+  image: ezto-servicios
+  volumes: [secreto:/secreto]
+  depends_on:
+    base: { condition: service_healthy }
+  restart: unless-stopped
+
+x-entorno: &entorno
+  BASE_DATOS: postgresql+psycopg://ezto:${CLAVE_BASE:-ezto}@base/{servicio}
+  # Con 1 arranca con un gimnasio de ejemplo. Para uno real, pon EJEMPLOS=0 en un archivo .env.
+  EJEMPLOS: ${EJEMPLOS:-1}
+
+services:
+  base:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: ezto
+      POSTGRES_PASSWORD: ${CLAVE_BASE:-ezto}
+    volumes:
+      - datos:/var/lib/postgresql
+      - ./bases.sql:/docker-entrypoint-initdb.d/bases.sql:ro
+    healthcheck:
+      # Con -h: mientras crea las bases por primera vez, todavía no atiende por red.
+      test: pg_isready -h 127.0.0.1 -U ezto
+      interval: 3s
+      retries: 20
+    restart: unless-stopped
+
+  cuentas:
+    <<: *servicio
+    environment: { <<: *entorno, SERVICIO: cuentas }
+  socios:
+    <<: *servicio
+    environment: { <<: *entorno, SERVICIO: socios }
+  agenda:
+    <<: *servicio
+    environment: { <<: *entorno, SERVICIO: agenda }
+  tienda:
+    <<: *servicio
+    environment: { <<: *entorno, SERVICIO: tienda }
+
+  web:
+    build: web
+    image: ezto-web
+    ports: ["${PUERTO:-8080}:80"]
+    depends_on:
+      cuentas: { condition: service_healthy }
+      socios: { condition: service_healthy }
+      agenda: { condition: service_healthy }
+      tienda: { condition: service_healthy }
+    restart: unless-stopped
+
+volumes:
+  datos:
+  secreto:

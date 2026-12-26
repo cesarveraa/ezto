@@ -1,0 +1,37 @@
+# La única puerta de entrada: la web y, bajo /api, cada ruta hacia el servicio que la atiende.
+:80 {
+	encode gzip
+
+	handle_path /api/* {
+		# Lo que un servicio le pide a otro no se ofrece hacia afuera.
+		respond /interno/* 404
+
+		@cuentas path /auth/* /gym /personal /personal/* /docs/cuentas /docs/cuentas/*
+		@agenda path /classes /classes/* /events /events/* /reservations /reservations/* /schedule /docs/agenda /docs/agenda/*
+		@tienda path /products /products/* /suppliers /suppliers/* /inventory /inventory/* /purchases /purchases/* /store/* /docs/tienda /docs/tienda/*
+
+		reverse_proxy @cuentas cuentas:8000
+		reverse_proxy @agenda agenda:8000
+		reverse_proxy @tienda tienda:8000
+		reverse_proxy socios:8000
+	}
+
+	handle {
+		root * /srv
+		header /_next/static/* Cache-Control "public, max-age=31536000, immutable"
+		header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'"
+		header X-Content-Type-Options nosniff
+		header Referrer-Policy same-origin
+		try_files {path} {path}/index.html
+		file_server
+	}
+
+	handle_errors {
+		@web not path /api/*
+		handle @web {
+			root * /srv
+			rewrite * /404.html
+			file_server
+		}
+	}
+}

@@ -1,0 +1,116 @@
+name: Probar y publicar
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  servicios:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: ezto
+          POSTGRES_PASSWORD: pruebas
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U ezto" --health-interval 3s --health-retries 20
+    defaults:
+      run:
+        working-directory: servicios
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: servicios/requirements*.txt
+      - run: pip install -r requirements-pruebas.txt
+      - name: Pruebas con SQLite
+        run: pytest -q
+      - name: Las mismas pruebas con PostgreSQL
+        env:
+          PGPASSWORD: pruebas
+          BASE_DATOS: postgresql+psycopg://ezto:pruebas@127.0.0.1/{servicio}
+        run: |
+          psql -h 127.0.0.1 -U ezto -f ../bases.sql
+          pytest -q
+
+  web:
+    runs-on: ubuntu-latest
+    env:
+      NEXT_PUBLIC_BASE: /ezto
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run demo
+      - run: npm run tipos
+      - name: Recorrer la demostración con cada tipo de cuenta
+        run: |
+          npm run servir &
+          curl --retry 20 --retry-connrefused --retry-delay 1 -sfo /dev/null http://localhost:4000/ezto/
+          npm run recorrido http://localhost:4000/ezto
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: web/out
+
+  lector:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: lector
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.4
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+      - run: flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lector
+          path: lector/build/app/outputs/flutter-apk/app-release.apk
+
+  publicar:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [servicios, web, lector]
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pagina.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: web
+          path: pagina
+      - uses: actions/download-artifact@v4
+        with:
+          name: lector
+          path: lector
+      - run: mv lector/app-release.apk pagina/ezto-lector.apk
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: pagina
+      - id: pagina
+        uses: actions/deploy-pages@v4
