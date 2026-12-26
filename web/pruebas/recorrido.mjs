@@ -12,7 +12,7 @@ const problemas = []
 async function abrir(cuenta) {
   const contexto = await navegador.newContext({ viewport: { width: 1280, height: 900 }, acceptDownloads: true, locale: "es-BO" })
   const p = await contexto.newPage()
-  p.setDefaultTimeout(20_000)
+  p.setDefaultTimeout(process.env.CI ? 60_000 : 20_000)
   p.on("pageerror", (e) => problemas.push(`${cuenta ?? "visita"}: ${e.message}`))
   if (cuenta) {
     await p.goto(`${BASE}/login/`)
@@ -302,18 +302,23 @@ const recorridos = {
 }
 
 const demora = Date.now()
-const resultados = await Promise.allSettled(
-  Object.entries(recorridos).map(async ([nombre, recorrer]) => {
+// En GitHub la máquina es chica, y en la demostración cada visita arranca su propio Python: van de a dos.
+const faltan = Object.entries(recorridos)
+let fallas = 0
+async function turno() {
+  for (let siguiente; (siguiente = faltan.shift()); ) {
+    const [nombre, recorrer] = siguiente
     try {
       await recorrer()
       console.log(`✓ ${nombre}`)
     } catch (e) {
+      fallas++
       console.log(`✗ ${nombre}\n  ${String(e.stack).split("\n").slice(0, 12).join("\n  ")}`)
-      throw e
     }
-  }),
-)
+  }
+}
+await Promise.all(Array.from({ length: process.env.CI ? 2 : faltan.length }, turno))
 await navegador.close()
 if (problemas.length) console.log(`Errores en las páginas:\n${problemas.join("\n")}`)
 console.log(`${Math.round((Date.now() - demora) / 1000)} s`)
-process.exit(resultados.some((r) => r.status === "rejected") || problemas.length ? 1 : 0)
+process.exit(fallas || problemas.length ? 1 : 0)
